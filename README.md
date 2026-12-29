@@ -43,7 +43,7 @@ Each step can be turned off. In order:
 | `core-dumps` | Deletes `core.<pid>` files over `coreDumpMinSize` (50M) in `/var/log` and in running containers' writable layers, and empties `/var/lib/systemd/coredump`. Files written to in the last ten minutes are left alone. |
 | `journal` | `journalctl --vacuum-size=<journalMaxSize>` (100M) on the host, which removes archived journal files only. |
 | `package-cache` | `apt-get clean`, or `dnf`/`yum`/`zypper`'s equivalent, on the host. A busy package manager is a warning, not a failure. |
-| `k3s-versions` | Removes the k3s releases that upgrades leave in `/var/lib/rancher/k3s/data`, about 250 MB each. Keeps the current and the previous one, any that a process still runs from (containers outlive a k3s upgrade), and any under a day old. |
+| `k3s-versions` | Removes the k3s releases that upgrades leave in `/var/lib/rancher/k3s/data`, about 200 MB each. Keeps the current and the previous one, any that a process still runs from (containers outlive a k3s upgrade), and any under a day old. |
 | `exited-containers` | Removes containers that exited more than `exitedContainerMinAgeHours` (24) ago, of pods that are gone (sandbox no longer Ready), without `--force`. |
 | `images` | Removes images that no container (running or exited), no pod sandbox and no pin keeps, largest first. With `imagesTargetPercent` set it stops once the node is that full or less, so the rest stay cached. |
 

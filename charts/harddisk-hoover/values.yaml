@@ -56,7 +56,7 @@ steps:
   journal: true
   # apt-get clean, or dnf / yum / zypper's equivalent.
   packageCache: true
-  # Remove k3s releases left behind by upgrades, about 250 MB each. Keeps the current and
+  # Remove k3s releases left behind by upgrades, about 200 MB each. Keeps the current and
   # the previous one, and any a process still runs from.
   k3sVersions: true
   # Remove containers that exited more than exitedContainerMinAgeHours ago, of pods that

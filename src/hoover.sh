@@ -340,7 +340,7 @@ step_package_cache() {
 }
 
 # k3s unpacks every release it runs into data/<sha256> and never removes one, about
-# 250 MB each time. `current` and `previous` point at the last two (an older binary
+# 200 MB each time. `current` and `previous` point at the last two (an older binary
 # started again unpacks itself again), and data/cni holds links into one as well, so
 # whatever a link leads to stays. So does a release a process still runs from: containers
 # outlive a k3s upgrade, and their containerd-shim keeps calling the runc beside it. A
