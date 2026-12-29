@@ -58,13 +58,30 @@ jobs:
       - name: Render and validate
         run: |
           set -euo pipefail
+          # The schemas come from raw.githubusercontent.com, which rate-limits shared runners.
+          # Only that is tried again, and the cache keeps what the last try did get.
+          mkdir -p "$RUNNER_TEMP/schemas"
+          validate() {
+            local try out
+            for try in 1 2 3 4 5; do
+              if out=$(kubeconform -strict -summary -kubernetes-version 1.33.0 \
+                -schema-location default -cache "$RUNNER_TEMP/schemas" "$1" 2>&1); then
+                echo "$out"
+                return 0
+              fi
+              echo "$out"
+              grep -q 'failed downloading schema' <<<"$out" || return 1
+              sleep $((try * 15))
+            done
+            return 1
+          }
           for values in "" "--values charts/harddisk-hoover/ci/default-values.yaml"; do
             # shellcheck disable=SC2086
             helm template t charts/harddisk-hoover --namespace hoover $values >rendered.yaml
-            kubeconform -strict -summary -kubernetes-version 1.33.0 -schema-location default rendered.yaml
+            validate rendered.yaml
             yq 'select(.kind == "ConfigMap") | .data["cleanup-pod.yaml"]' rendered.yaml \
               | sed -e 's/__NODE_NAME__/node-1/g' -e 's/__RUN_ID__/20260101000000/g' >pod.yaml
-            kubeconform -strict -summary -kubernetes-version 1.33.0 -schema-location default pod.yaml
+            validate pod.yaml
           done
 
   e2e:
