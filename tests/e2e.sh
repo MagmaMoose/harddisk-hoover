@@ -117,12 +117,22 @@ sweep() {
   kubectl -n "$NS" logs "job/$1" | tee "$WORK/$1.log"
 }
 
-# Something for each step to find, on every node.
+# Something for each step to find, on every node. The k3s image ships k3s unpacked, so the
+# two releases in its data directory are stand-ins.
+k3s_data=/var/lib/rancher/k3s/data
+k3s_current=$(printf 'a%.0s' {1..64})
+k3s_old=$(printf 'b%.0s' {1..64})
 for node in "${nodes[@]}"; do
   docker exec "$node" sh -c '
     head -c 120000000 /dev/urandom > /var/log/hoover-e2e-big.log
     echo old > /var/log/hoover-e2e.log.1
-    echo old > /var/log/hoover-e2e.log.2.gz'
+    echo old > /var/log/hoover-e2e.log.2.gz
+    mkdir -p /var/log/kubernetes/audit
+    echo audit > /var/log/kubernetes/audit/audit-old.log.gz'
+  docker exec "$node" sh -c "
+    mkdir -p $k3s_data/$k3s_current/bin $k3s_data/$k3s_old/bin
+    touch -d '2020-01-01 00:00' $k3s_data/$k3s_current $k3s_data/$k3s_old
+    ln -sfn $k3s_data/$k3s_current $k3s_data/current"
   crictl_on "$node" pull docker.io/library/busybox:1.37.0 >/dev/null
 done
 
@@ -143,6 +153,7 @@ for node in "${nodes[@]}"; do
   }
 done
 grep -q 'would truncate /var/log/hoover-e2e-big.log' "$WORK/dry-run.log"
+grep -q "would remove $k3s_data/$k3s_old" "$WORK/dry-run.log"
 grep -q 'would remove docker.io/library/busybox:1.37.0' "$WORK/dry-run.log"
 
 log "real sweep"
@@ -161,6 +172,18 @@ for node in "${nodes[@]}"; do
     echo "FAIL: a rotated log on $node was not removed" >&2
     exit 1
   fi
+  docker exec "$node" test -e /var/log/kubernetes/audit/audit-old.log.gz || {
+    echo "FAIL: a rotated audit log on $node was removed" >&2
+    exit 1
+  }
+  if docker exec "$node" test -e "$k3s_data/$k3s_old"; then
+    echo "FAIL: the old k3s release on $node was not removed" >&2
+    exit 1
+  fi
+  docker exec "$node" test -d "$k3s_data/$k3s_current" || {
+    echo "FAIL: the current k3s release on $node was removed" >&2
+    exit 1
+  }
   if has_image "$node" docker.io/library/busybox:1.37.0; then
     echo "FAIL: the unused image on $node was not pruned" >&2
     exit 1

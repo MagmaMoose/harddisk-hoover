@@ -19,6 +19,9 @@ limits:
   logDirs:
     - /var/log
     - /var/lib/rancher/k3s/agent/logs
+  excludePaths:
+    - /var/log/kubernetes/audit
+    - /var/log/keep.log
 criSocket: /run/k3s/containerd/containerd.sock
 serviceAccount:
   annotations:

@@ -43,6 +43,7 @@ Each step can be turned off. In order:
 | `core-dumps` | Deletes `core.<pid>` files over `coreDumpMinSize` (50M) in `/var/log` and in running containers' writable layers, and empties `/var/lib/systemd/coredump`. Files written to in the last ten minutes are left alone. |
 | `journal` | `journalctl --vacuum-size=<journalMaxSize>` (100M) on the host, which removes archived journal files only. |
 | `package-cache` | `apt-get clean`, or `dnf`/`yum`/`zypper`'s equivalent, on the host. A busy package manager is a warning, not a failure. |
+| `k3s-versions` | Removes the k3s releases that upgrades leave in `/var/lib/rancher/k3s/data`, about 200 MB each. Keeps the current and the previous one, any that a process still runs from (containers outlive a k3s upgrade), and any under a day old. |
 | `exited-containers` | Removes containers that exited more than `exitedContainerMinAgeHours` (24) ago, of pods that are gone (sandbox no longer Ready), without `--force`. |
 | `images` | Removes images that no container (running or exited), no pod sandbox and no pin keeps, largest first. With `imagesTargetPercent` set it stops once the node is that full or less, so the rest stay cached. |
 
@@ -50,6 +51,10 @@ Rules the steps keep, whatever the settings:
 
 - No file that a process on the node holds open is deleted. The cleanup reads every
   host process's open files (that is what `hostPID` is for) and skips them.
+- Nothing under `limits.excludePaths` is truncated or deleted. The default is
+  `/var/log/kubernetes/audit`, where the Kubernetes documentation puts the API server's
+  audit log: its rotated files look like any other old log. If yours is elsewhere under
+  `/var/log`, list it before you clean the control plane.
 - `/var/log` is searched whole. Any other log directory you add (k3s keeps
   `containerd.log` in `/var/lib/rancher/k3s/agent/containerd`, next to the image store)
   is searched one level deep and only for names containing `.log`, so listing a
@@ -113,6 +118,7 @@ ones you are most likely to set:
 | `nodes.skipUnschedulable` | `true` | Leave cordoned nodes alone. |
 | `steps.*` | all `true` | Turn steps off. |
 | `limits.*` | see above | Sizes and ages the steps use. |
+| `limits.excludePaths` | `/var/log/kubernetes/audit` | Files and directories no step touches. |
 | `limits.imagesTargetPercent` | `0` | Stop removing images once the node is this full or less. 0 removes every unused image. |
 | `criSocket` | found | The runtime socket, if it is somewhere unusual. |
 | `networkPolicy.apiServer` | `0.0.0.0/0` on 443 and 6443 | Where the controller may reach the API server. |
@@ -130,10 +136,10 @@ air-gapped nodes that rely on images loaded at install time, turn the `images` s
 
 The cleanup reads these environment variables, which the chart sets from the values
 above: `HOOVER_DRY_RUN`, `HOOVER_THRESHOLD_PERCENT`, `HOOVER_THRESHOLD_PATH`,
-`HOOVER_STEPS` (comma-separated step names), `HOOVER_LOG_DIRS`, `HOOVER_LOG_MAX_SIZE`,
-`HOOVER_POD_LOG_MAX_AGE_DAYS`, `HOOVER_CORE_DUMP_MIN_SIZE`, `HOOVER_JOURNAL_MAX_SIZE`,
-`HOOVER_EXITED_CONTAINER_MIN_AGE_HOURS`, `HOOVER_IMAGES_TARGET_PERCENT` and
-`HOOVER_CRI_SOCKET`.
+`HOOVER_STEPS` (comma-separated step names), `HOOVER_LOG_DIRS`, `HOOVER_EXCLUDE_PATHS`,
+`HOOVER_LOG_MAX_SIZE`, `HOOVER_POD_LOG_MAX_AGE_DAYS`, `HOOVER_CORE_DUMP_MIN_SIZE`,
+`HOOVER_JOURNAL_MAX_SIZE`, `HOOVER_EXITED_CONTAINER_MIN_AGE_HOURS`,
+`HOOVER_IMAGES_TARGET_PERCENT` and `HOOVER_CRI_SOCKET`.
 
 ## Security
 

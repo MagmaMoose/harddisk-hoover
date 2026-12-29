@@ -30,6 +30,12 @@ Included once from NOTES.txt so they run on template, install and upgrade.
 {{- end }}
 {{- end }}
 
+{{- range .Values.limits.excludePaths }}
+{{- if not (hasPrefix "/" .) }}
+{{- fail (printf "limits.excludePaths: %q must be an absolute path on the node." .) }}
+{{- end }}
+{{- end }}
+
 {{- if lt (int .Values.limits.exitedContainerMinAgeHours) 1 }}
 {{- fail "limits.exitedContainerMinAgeHours must be at least 1, so a container that has just crashed keeps its logs for kubectl logs --previous." }}
 {{- end }}

@@ -68,9 +68,9 @@ when given, pins the image whatever the tag later points at.
 The enabled steps, as the comma-separated list the cleanup script reads.
 */}}
 {{- define "harddisk-hoover.steps" -}}
-{{- $names := dict "logs" "logs" "archivedLogs" "archived-logs" "podLogs" "pod-logs" "coreDumps" "core-dumps" "journal" "journal" "packageCache" "package-cache" "exitedContainers" "exited-containers" "images" "images" }}
+{{- $names := dict "logs" "logs" "archivedLogs" "archived-logs" "podLogs" "pod-logs" "coreDumps" "core-dumps" "journal" "journal" "packageCache" "package-cache" "k3sVersions" "k3s-versions" "exitedContainers" "exited-containers" "images" "images" }}
 {{- $on := list }}
-{{- range $key := list "logs" "archivedLogs" "podLogs" "coreDumps" "journal" "packageCache" "exitedContainers" "images" }}
+{{- range $key := list "logs" "archivedLogs" "podLogs" "coreDumps" "journal" "packageCache" "k3sVersions" "exitedContainers" "images" }}
 {{- if index $.Values.steps $key }}
 {{- $on = append $on (index $names $key) }}
 {{- end }}
@@ -143,6 +143,8 @@ spec:
           value: {{ include "harddisk-hoover.steps" . | quote }}
         - name: HOOVER_LOG_DIRS
           value: {{ join "," .Values.limits.logDirs | quote }}
+        - name: HOOVER_EXCLUDE_PATHS
+          value: {{ join "," .Values.limits.excludePaths | quote }}
         - name: HOOVER_LOG_MAX_SIZE
           value: {{ .Values.limits.logMaxSize | quote }}
         - name: HOOVER_POD_LOG_MAX_AGE_DAYS
