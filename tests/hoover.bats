@@ -145,6 +145,29 @@ run_hoover() {
   [[ "$output" == *"kept /var/log/kern.log.3: a process has it open"* ]]
 }
 
+@test "never touches an excluded path, and keeps the API server's audit log by default" {
+  local audit="$H/var/log/kubernetes/audit"
+  mkdir -p "$audit" "$H/var/log/kubernetes/audit-other"
+  mkfile "$audit/audit.log" 3
+  echo a >"$audit/audit-2026-12-01T00-00-00.000.log.gz"
+  echo b >"$H/var/log/kubernetes/audit-other/x.log.gz"
+  echo c >"$H/var/log/keep.log.1"
+  export HOOVER_STEPS=logs,archived-logs HOOVER_LOG_MAX_SIZE=1M
+  run_hoover
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %s "$audit/audit.log")" -eq 3145728 ]
+  [ -e "$audit/audit-2026-12-01T00-00-00.000.log.gz" ]
+  [ ! -e "$H/var/log/kubernetes/audit-other/x.log.gz" ]
+  [ ! -e "$H/var/log/keep.log.1" ]
+
+  echo c >"$H/var/log/keep.log.1"
+  export HOOVER_EXCLUDE_PATHS=/var/log/keep.log.1,/nowhere/
+  run_hoover
+  [ "$status" -eq 0 ]
+  [ -e "$H/var/log/keep.log.1" ]
+  [ "$(stat -c %s "$audit/audit.log")" -eq 0 ]
+}
+
 @test "removes old pod logs, keeps recent ones and any a container still writes" {
   local d="$H/var/log/pods/ns_pod_uid/app"
   echo old >"$d/0.log"
@@ -199,6 +222,59 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"no journalctl on this node"* ]]
   ! grep -q nsenter "$CALLS"
+}
+
+# k3s_release <letter>: an unpacked k3s release, a day and a half old, named by 64 times
+# that letter as k3s names them by hash.
+k3s_release() {
+  local hash dir
+  hash=$(printf "$1%.0s" {1..64})
+  dir="$H/var/lib/rancher/k3s/data/$hash"
+  mkfile "$dir/bin/k3s" 1
+  touch -d '36 hours ago' "$dir"
+  echo "$hash"
+}
+
+@test "removes k3s releases that nothing links to and nothing runs from" {
+  local data="$H/var/lib/rancher/k3s/data" cur prev old shim lib cni new
+  cur=$(k3s_release a) prev=$(k3s_release b) old=$(k3s_release c)
+  shim=$(k3s_release d) lib=$(k3s_release e) cni=$(k3s_release f) new=$(k3s_release 0)
+  touch "$data/$new" "$data/.lock"
+  ln -s "/var/lib/rancher/k3s/data/$cur" "$data/current"
+  ln -s "/var/lib/rancher/k3s/data/$prev" "$data/previous"
+  mkdir "$data/cni" "$data/not-a-release"
+  touch -d '36 hours ago' "$data/not-a-release"
+  ln -s "/var/lib/rancher/k3s/data/$cni/bin/cni" "$data/cni/bridge"
+  # A containerd-shim from before the last upgrades, and a process with a library mapped.
+  ln -s "/var/lib/rancher/k3s/data/$shim/bin/containerd-shim-runc-v2" "$T/proc/42/exe"
+  echo "7f00-7f01 r-xp 00000000 08:01 7 /var/lib/rancher/k3s/data/$lib/bin/lib.so" >"$T/proc/42/maps"
+  export HOOVER_STEPS=k3s-versions
+  run_hoover
+  [ "$status" -eq 0 ]
+  [ ! -e "$data/$old" ]
+  for kept in "$cur" "$prev" "$shim" "$lib" "$cni" "$new" cni not-a-release .lock; do
+    [ -e "$data/$kept" ]
+  done
+  [[ "$output" == *"removed 1 release(s), 1.1MB"* ]]
+}
+
+@test "removes no k3s release when the current one cannot be told" {
+  local old
+  old=$(k3s_release c)
+  export HOOVER_STEPS=k3s-versions
+  run_hoover
+  [ "$status" -eq 0 ]
+  [ -e "$H/var/lib/rancher/k3s/data/$old" ]
+  [[ "$output" == *"cannot tell which k3s release is current"* ]]
+  [[ "$output" == *"warnings=1"* ]]
+}
+
+@test "leaves a node without k3s alone" {
+  export HOOVER_STEPS=k3s-versions
+  run_hoover
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no k3s on this node"* ]]
+  [[ "$output" == *"warnings=0"* ]]
 }
 
 # exited_container <name> <finishedAt> <sandbox id> <pod uid>: writes c-<name>.json as
@@ -405,6 +481,9 @@ EOF
   image_fixtures
   touch "$H/usr/bin/journalctl"
   chmod +x "$H/usr/bin/journalctl"
+  local current old
+  current=$(k3s_release a) old=$(k3s_release c)
+  ln -s "/var/lib/rancher/k3s/data/$current" "$H/var/lib/rancher/k3s/data/current"
   export HOOVER_DRY_RUN=true HOOVER_LOG_MAX_SIZE=1M
   run_hoover
   [ "$status" -eq 0 ]
@@ -413,6 +492,9 @@ EOF
   ! grep -q 'crictl rm \|crictl rmi\|vacuum' "$CALLS"
   [[ "$output" == *"would truncate /var/log/big.log"* ]]
   [[ "$output" == *"would delete /var/log/syslog.1"* ]]
+  [ -e "$H/var/lib/rancher/k3s/data/$old" ]
+  [[ "$output" == *"would remove /var/lib/rancher/k3s/data/$old"* ]]
+  [[ "$output" == *"would remove 1 release(s)"* ]]
   [[ "$output" == *"would remove c1"* ]]
   [[ "$output" == *"would remove docker.io/library/unused:1"* ]]
   [[ "$output" != *"would remove docker.io/library/used:1"* ]]

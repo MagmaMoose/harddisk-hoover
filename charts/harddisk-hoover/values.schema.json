@@ -128,6 +128,9 @@
         "packageCache": {
           "type": "boolean"
         },
+        "k3sVersions": {
+          "type": "boolean"
+        },
         "exitedContainers": {
           "type": "boolean"
         },
@@ -145,6 +148,13 @@
           "items": {
             "type": "string",
             "pattern": "^/"
+          }
+        },
+        "excludePaths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/[^,*?\\[\\s]*$"
           }
         },
         "logMaxSize": {

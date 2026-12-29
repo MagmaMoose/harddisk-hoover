@@ -9,7 +9,10 @@
 # Safety rules, in the order the steps run:
 #   - Oversized logs are TRUNCATED, never deleted, so a process writing to one keeps a
 #     valid file handle. Journal files are never touched by the file steps.
-#   - No file that any process on the host holds open is deleted.
+#   - No file that any process on the host holds open is deleted, and no file under
+#     HOOVER_EXCLUDE_PATHS is touched at all.
+#   - A k3s version is removed only when no symlink in k3s's data directory leads to it,
+#     no process runs from it, and it is more than a day old.
 #   - Only containers that EXITED more than HOOVER_EXITED_CONTAINER_MIN_AGE_HOURS ago, of
 #     pods that are gone (their sandbox is no longer Ready), are removed, and without
 #     --force, so a running container is refused by the runtime. A running pod keeps its
@@ -29,8 +32,9 @@ PROC="${HOOVER_PROC:-/proc}"
 DRY_RUN="${HOOVER_DRY_RUN:-false}"
 THRESHOLD="${HOOVER_THRESHOLD_PERCENT:-0}"
 THRESHOLD_PATH="${HOOVER_THRESHOLD_PATH:-/}"
-STEPS="${HOOVER_STEPS:-logs,archived-logs,pod-logs,core-dumps,journal,package-cache,exited-containers,images}"
+STEPS="${HOOVER_STEPS:-logs,archived-logs,pod-logs,core-dumps,journal,package-cache,k3s-versions,exited-containers,images}"
 LOG_DIRS="${HOOVER_LOG_DIRS:-/var/log}"
+EXCLUDE_PATHS="${HOOVER_EXCLUDE_PATHS-/var/log/kubernetes/audit}"
 LOG_MAX_SIZE="${HOOVER_LOG_MAX_SIZE:-100M}"
 POD_LOG_MAX_AGE_DAYS="${HOOVER_POD_LOG_MAX_AGE_DAYS:-7}"
 CORE_DUMP_MIN_SIZE="${HOOVER_CORE_DUMP_MIN_SIZE:-50M}"
@@ -116,9 +120,20 @@ host_path() { printf '%s' "${1#"$HOST"}"; }
 
 is_open() { [[ -n "${OPEN_FILES[$(host_path "$1")]:-}" ]]; }
 
+# Whether a file is one of HOOVER_EXCLUDE_PATHS or inside one of them.
+is_excluded() {
+  local path entry
+  path=$(host_path "$1")
+  for entry in ${EXCLUDE_PATHS//,/ }; do
+    entry=${entry%/}
+    [[ "$path" == "$entry" || "$path" == "$entry"/* ]] && return 0
+  done
+  return 1
+}
+
 # Truncate or delete each file in a NUL-separated list of "<512-byte blocks><TAB><path>"
-# records. Sets STEP_COUNT and STEP_BYTES. Open files are skipped for delete and kept
-# for truncate, which is safe on an open file. min_bytes skips files that use less disk
+# records. Sets STEP_COUNT and STEP_BYTES. Excluded files are always skipped. Open files
+# are skipped for delete and kept for truncate, which is safe on an open file. min_bytes skips files that use less disk
 # than that, which is how a sparse file with a large apparent size is left alone.
 act_on() {
   local action=$1 min_bytes=${2:-0} rec blocks path bytes shown=0
@@ -129,6 +144,7 @@ act_on() {
     path=${rec#*$'\t'}
     bytes=$((blocks * 512))
     ((bytes > min_bytes)) || continue
+    is_excluded "$path" && continue
     if [[ "$action" == delete ]] && is_open "$path"; then
       log "  kept $(host_path "$path"): a process has it open"
       continue
@@ -320,6 +336,55 @@ step_package_cache() {
   fi
   if ! "${NSENTER[@]}" "${cmd[@]}" 2>&1 | sed 's/^/  /'; then
     warn "${cmd[*]} did not finish, probably because the package manager is busy"
+  fi
+}
+
+# k3s unpacks every release it runs into data/<sha256> and never removes one, about
+# 250 MB each time. `current` and `previous` point at the last two (an older binary
+# started again unpacks itself again), and data/cni holds links into one as well, so
+# whatever a link leads to stays. So does a release a process still runs from: containers
+# outlive a k3s upgrade, and their containerd-shim keeps calling the runc beside it. A
+# release under a day old may be an upgrade that has not moved `current` yet.
+step_k3s_versions() {
+  local data="$HOST/var/lib/rancher/k3s/data" sha='[0-9a-f]{64}' keep dir name bytes
+  log "== Removing k3s releases nothing uses"
+  STEP_COUNT=0
+  STEP_BYTES=0
+  if [[ ! -d "$data" ]]; then
+    log "  no k3s on this node"
+    return
+  fi
+  if ! [[ "$(readlink "$data/current")" =~ $sha ]]; then
+    warn "cannot tell which k3s release is current, so none is removed"
+    return
+  fi
+  keep=$({
+    find "$data" -maxdepth 2 -type l -printf '%l\n'
+    find "$PROC"/[0-9]* -maxdepth 1 \( -name exe -o -name cwd \) -printf '%l\n'
+    ((${#OPEN_FILES[@]} == 0)) || printf '%s\n' "${!OPEN_FILES[@]}"
+    cat "$PROC"/[0-9]*/maps
+  } 2>/dev/null | grep -oE "$sha" | sort -u)
+  while IFS= read -r dir; do
+    name=${dir##*/}
+    grep -qxF "$name" <<<"$keep" && continue
+    is_excluded "$dir" && continue
+    bytes=$(du -sxB1 "$dir" 2>/dev/null | cut -f1)
+    if dry_run; then
+      log "  would remove $(host_path "$dir") ($(human "$bytes"))"
+    elif rm -rf --one-file-system -- "$dir"; then
+      log "  removed $(host_path "$dir") ($(human "$bytes"))"
+    else
+      error "could not remove $(host_path "$dir")"
+      continue
+    fi
+    STEP_COUNT=$((STEP_COUNT + 1))
+    STEP_BYTES=$((STEP_BYTES + bytes))
+  done < <(find "$data" -mindepth 1 -maxdepth 1 -type d -mmin +1440 \
+    -regextype posix-extended -regex ".*/$sha" | sort)
+  if dry_run; then
+    log "  would remove $STEP_COUNT release(s), $(human "$STEP_BYTES")"
+  else
+    log "  removed $STEP_COUNT release(s), $(human "$STEP_BYTES")"
   fi
 }
 
@@ -581,7 +646,7 @@ main() {
   load_open_files
   log "${#OPEN_FILES[@]} open files on the host"
 
-  for step in logs archived-logs pod-logs core-dumps journal package-cache; do
+  for step in logs archived-logs pod-logs core-dumps journal package-cache k3s-versions; do
     if step_enabled "$step"; then
       "step_${step//-/_}"
     fi

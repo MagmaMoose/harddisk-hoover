@@ -56,6 +56,9 @@ steps:
   journal: true
   # apt-get clean, or dnf / yum / zypper's equivalent.
   packageCache: true
+  # Remove k3s releases left behind by upgrades, about 250 MB each. Keeps the current and
+  # the previous one, and any a process still runs from.
+  k3sVersions: true
   # Remove containers that exited more than exitedContainerMinAgeHours ago, of pods that
   # are gone. A running pod keeps its exited (init) containers.
   exitedContainers: true
@@ -68,6 +71,11 @@ limits:
   # directory one level deep and only for names containing ".log".
   logDirs:
     - /var/log
+  # Files and directories the cleanup never touches, whichever step finds them. The
+  # default is where the Kubernetes documentation puts the API server's audit log, whose
+  # rotated files the archivedLogs step would otherwise delete.
+  excludePaths:
+    - /var/log/kubernetes/audit
   logMaxSize: 100M
   podLogMaxAgeDays: 7
   coreDumpMinSize: 50M
