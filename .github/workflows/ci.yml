@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - uses: yokawasa/action-setup-kube-tools@f8b2f6cdd1eb8575530049beacfe5d04c0ea8944 # v0.14.1
+      - uses: yokawasa/action-setup-kube-tools@6b6802b7eab7589aa392b4eabc673f638f444ecf # v0.15.1
         with:
           setup-tools: kubeconform
           kubeconform: '0.6.7'
